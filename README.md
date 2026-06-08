@@ -21,11 +21,12 @@ This project continues from the previous module — the playbook and infrastruct
 
 ---
 
-Overview
+## Overview
+
 ![](./images/overview.png)
 
 
-### Create EC2 Instance with Terraform
+## Create EC2 Instances with Terraform
 
 ### Configure variables
 
@@ -49,7 +50,7 @@ Create the variables file that holds your Docker Hub credentials (consumed by th
 cp project-vars.example project-vars
 ```
 
-Provision the infrastructure:
+### Provision the infrastructure
 
 ```sh
 terraform init
@@ -58,21 +59,23 @@ terraform apply
 
 ![](./images/instances.png)
 
-### Write Ansible AWS EC2 Plugin to dynamically sets inventory of EC2 servers that Ansible should manage, instead of hard-coding server addresses in Ansible inventory file
+## Configure dynamic inventory with the `aws_ec2` plugin
 
-Inventory plugins over scripts
+Instead of hard-coding server addresses in a static inventory file, an inventory plugin queries AWS at runtime and builds the inventory from the EC2 instances that actually exist. Plugins are the recommended approach over the older inventory scripts.
+
+> Reference: [Working with dynamic inventory](https://docs.ansible.com/ansible/latest/inventory_guide/intro_dynamic_inventory.html)
 
 ![](./images/plugins-vs-scripts.png)
 
-Add to `ansible.cfg`
+Enable the plugin in `ansible.cfg`:
 
 ```conf
 enable_plugins = aws_ec2
 ```
 
-Create `inventory_aws_ec2.yaml`
+Create `inventory_aws_ec2.yaml`. The file name must end in `aws_ec2.yaml` (or `aws_ec2.yml`) for the plugin to pick it up. See the [`amazon.aws.aws_ec2` inventory plugin reference](https://docs.ansible.com/ansible/latest/collections/amazon/aws/aws_ec2_inventory.html) for every available option (`regions`, `filters`, `hostnames`, `keyed_groups`).
 
-Run for test:
+Test the inventory:
 
 ```sh
 ansible-inventory -i inventory_aws_ec2.yaml --list
@@ -83,24 +86,23 @@ ansible-inventory -i inventory_aws_ec2.yaml --graph
 
 ![](./images/inventory-graph.png)
 
-Destroy the infrastracture:
+Destroy the infrastructure:
+
 ```sh
 terraform destroy
 ```
 
+Add `enable_dns_hostnames = true` to the `"aws_vpc" "myapp-vpc"` resource so instances receive a public DNS name, then re-apply:
 
-Add `enable_dns_hostnames = true` to `"aws_vpc" "myapp-vpc"` resource
-
-Run
 ```sh
 terraform apply
 ```
 
-Check public DNS for instances on AWS dashboard
+Check the public DNS for the instances on the AWS dashboard:
 
 ![Public DNS](./images/public-dns.png)
 
-Check ansible again:
+Check the inventory again — hosts are now resolved by their public DNS name:
 
 ```sh
 ansible-inventory -i inventory_aws_ec2.yaml --graph
@@ -109,22 +111,22 @@ ansible-inventory -i inventory_aws_ec2.yaml --graph
 ![](./images/public-dns-inventory.png)
 
 
-### Configure Ansible to use dynamic inventory
+### Run the playbook against the dynamic inventory
 
-Set `hosts` in `deploy-docker-app-user.yaml`
+Set `hosts` in `deploy-docker-app-user.yaml` to the group the plugin generates:
 
 ```yaml
 hosts: aws_ec2
 ```
 
-Add to `ansible.cfg`
+Add the connection defaults to `ansible.cfg`:
 
 ```conf
 remote_user = ec2-user
 private_key_file = ~/.ssh/id_rsa
 ```
 
-Run ansible playbook:
+Run the playbook:
 
 ```sh
 ansible-playbook -i inventory_aws_ec2.yaml deploy-docker-app-user.yaml
@@ -151,12 +153,13 @@ resource "aws_instance" "myapp-server-four" {
 }
 ```
 
-Run
+Apply it:
+
 ```sh
 terraform apply
 ```
 
-Execute ansible playbook command again:
+Run the playbook again — the new server is picked up automatically, with no inventory edits:
 
 ```sh
 ansible-playbook -i inventory_aws_ec2.yaml deploy-docker-app-user.yaml
@@ -165,13 +168,14 @@ ansible-playbook -i inventory_aws_ec2.yaml deploy-docker-app-user.yaml
 ![](./images/ansible-playbook-four.png)
 
 
-Set this in `ansible.cfg` as default, to not provide inventory in the playbook command
+Set the inventory as the default in `ansible.cfg` so you no longer need to pass `-i`:
 
 ```conf
 inventory = inventory_aws_ec2.yaml
 ```
 
-Execute to check:
+Check it:
+
 ```sh
 ansible-playbook deploy-docker-app-user.yaml
 ```
@@ -179,14 +183,13 @@ ansible-playbook deploy-docker-app-user.yaml
 
 ### Target only specific servers
 
-Destroy the infrastracture again:
+Destroy the infrastructure again:
 
 ```sh
 terraform destroy
 ```
 
-Change `tags.Name` in `main.tf`, 2 dev-server, 2 prod-server
-
+Change `tags.Name` in `main.tf` to label 2 instances `dev-server` and 2 `prod-server`, then apply:
 
 ```sh
 terraform apply
@@ -195,7 +198,7 @@ terraform apply
 ![](./images/dev-prod-instances.png)
 
 
-Set filters in `inventory_aws_ec2.yaml`
+Set `filters` in `inventory_aws_ec2.yaml` to keep only the running `dev` instances:
 
 ```yaml
 filters:
@@ -203,7 +206,7 @@ filters:
   instance-state-name: running
 ```
 
-Check dev severs graph:
+Check the dev servers graph:
 
 ```sh
 ansible-inventory -i inventory_aws_ec2.yaml --graph
@@ -213,8 +216,8 @@ ansible-inventory -i inventory_aws_ec2.yaml --graph
 
 ### Create dynamic groups
 
+Use `keyed_groups` to build groups automatically from instance metadata. Group the hosts by their tags:
 
-Set groups in `inventory_aws_ec2.yaml`
 ```yaml
 keyed_groups:
   - key: tags
@@ -222,7 +225,7 @@ keyed_groups:
 ```
 ![](./images/key-groups.png)
 
-Replace `hosts` in `deploy-docker-app-user.yaml` with:
+Replace `hosts` in `deploy-docker-app-user.yaml` with the generated group:
 
 ```yaml
 hosts: tag_Name_dev_server
@@ -235,18 +238,19 @@ ansible-playbook deploy-docker-app-user.yaml
 
 ![](./images/group-by-dev.png)
 
-Add grouping by instance type:
+Add a second key to also group by instance type:
 
 ```yaml
 keyed_groups:
   - key: tags
     prefix: tag
-  
+
   - key: instance_type
     prefix: instance_type
 ```
 
-Check graph:
+Check the graph:
+
 ```sh
 ansible-inventory -i inventory_aws_ec2.yaml --graph
 ```
